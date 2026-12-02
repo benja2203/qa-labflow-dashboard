@@ -261,7 +261,7 @@ migración, no datos).
 - **Menos color decorativo en el reporte**: sacar los colores de sección (el
   morado de Observaciones Generales, el naranja de fondo de la excepción) y
   dejar color solo donde informa (badges de estado). Conversado, no hecho.
-- **Integración con cooper-validador**: en conversación (ver abajo).
+- **Integración con cooper-validador, etapa 2** (ver abajo): mostrar y hacer cumplir `cooperValidation`.
 
 ## Relación con cooper-validador
 
@@ -288,6 +288,40 @@ Equivalencias útiles entre ambos modelos:
 | Canal relé 480/481/482/483/472/473/474 | `R1`…`R7` (R8 sin confirmar en Cooper) |
 | `...-controller-N` | nodo `controller` N |
 | Registros con salidas encadenadas (panel + QR + relé) | puerta en `multivalidationDoorIds` |
+
+### Integración (proceso único)
+
+Decisión: **dos repos, conectados por un archivo JSON**, no una sola app (el
+validador necesita credenciales de Cooper y su API; LabFlow es sin backend).
+
+- **Etapa 1 (hecha, en cooper-validador)**: `cooper-validar validar ... --labflow X.json`
+  genera un JSON que se importa con el "Importar JSON" de siempre. Formato
+  `cooper-validador/labflow-v1`: `{ formato, community }`.
+  - Fuentes (decidido con el usuario): **Cooper** define la estructura
+    (puertas, zonas, controlador de cada equipo); **la planilla** manda en lo
+    que QA usa en terreno (nombre del equipo, sentido, relés, puerto). Lo que
+    está en un solo lado va igual, con "(solo en planilla)" / "(solo en
+    Cooper)" en el `label`.
+  - Multivalidación por puerta desde registros encadenados; el señalizador
+    pasa a `signalLightEnabled` de su LPR; PDA/Desk sin puerta ni relé
+    (Desk/PDA según la planilla, si no, PDA); la App activa el módulo `remoto`.
+  - Tipo de puerta, Anti-Passback, Cancelar Invitación, Invitaciones/Carnet,
+    técnico e instalador se siguen completando a mano.
+  - El resultado viaja en `community.cooperValidation`: `{ formato,
+    generadoEl, recinto, conPlanilla, equiposCooper, equiposPlanilla,
+    errores, advertencias, listoParaQA, hallazgos: [{regla, severidad,
+    mensaje, donde, sugerencia}], avisosPlanilla, notasExportacion }`. Hoy
+    LabFlow lo **conserva** (el spread de `normalizeCommunity`) pero no lo
+    muestra.
+- **Etapa 2 (pendiente, en LabFlow)**: "Fase 0 / Configuración validada en
+  Cooper" con fecha, semáforo y hallazgos. Decisión del usuario: con errores
+  **avisa y bloquea** las pruebas hasta que se corrija (volver a validar y
+  reimportar); el reporte final dice cuándo se validó y con qué resultado.
+  Ojo: reimportar hoy crea una comunidad nueva; la etapa 2 necesita poder
+  reemplazar `cooperValidation` (y la topología) de una comunidad existente
+  sin perder resultados.
+- **Etapa 3 (opcional)**: servicio local que le dé a LabFlow un botón
+  "Validar en Cooper", si el paso por archivo resulta molesto.
 
 ## Qué adjuntarle a la sesión de IA nueva
 
