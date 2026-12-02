@@ -1,9 +1,12 @@
 # QA LabFlow Dashboard — Contexto para IA
 
+*Actualizado al 02-12-2026.*
+
 Este documento existe para que otra sesión de IA (Claude, ChatGPT, lo que sea)
 entienda de una este proyecto sin tener que redescubrir todo leyendo el
 historial de git commit por commit. Pegalo entero como primer mensaje/contexto
-en la sesión nueva.
+en la sesión nueva. El código es siempre la fuente de verdad: si algo de acá
+no coincide con el código, manda el código (y conviene corregir este archivo).
 
 ## Qué es este proyecto
 
@@ -13,22 +16,26 @@ QA dinámico para testear instalaciones del sistema de control de acceso
 **Smartki** (producto de **Scharfstein**). Un técnico de QA carga la topología
 de una instalación (controladores, puertas, periféricos, módulos, reglas), la
 app genera automáticamente qué pruebas hay que ejecutar, permite marcarlas
-Pass/Fail/Blocked/N/A, agregar comentarios/evidencia, y exportar un reporte
-(pantalla y PDF).
+Pass/Fail/Blocked/N/A, agregar comentarios/evidencia, registrar el tiempo de
+prueba y exportar un reporte (pantalla, PDF y JSON).
 
 - **Repo GitHub**: https://github.com/benja2203/qa-labflow-dashboard (rama
-  `master`, sin PRs, se commitea y pushea directo).
-- **Ruta local** (en la máquina donde se trabajó hasta ahora):
-  `/home/baraya/Documentos/SCHARFSTEIN/Documentos/Scharfstein QA/back/Documentos a guardar/Desarrollos Scharfstein/qa-labflow-dashboard-compact-pdf-modulos-opcionales/`
+  principal `master`). Desde agosto 2026 los cambios se trabajan en una rama y
+  se integran con Pull Request (#2, #3, #4), no con push directo a `master`.
 - **Sin backend es una decisión de diseño deliberada**, no una limitación
   temporal. Todo vive en `localStorage` de un único navegador. Esto importa
   para cualquier feature nueva: nada se sincroniza entre técnicos ni entre
-  máquinas (ver "Reporte General" más abajo, que es explícitamente
-  local-only).
+  máquinas. Las únicas salidas hacia afuera son los archivos exportados
+  (JSON/ZIP/PDF) y el respaldo opcional a Google Sheets (ver abajo).
 - Usuario de este proyecto: QA en Scharfstein, testea instalaciones del
   producto Smartki, trabaja con Jira. Prefiere que se le den opiniones
   directas y se le pregunte solo lo que es una decisión de negocio real, no
   que se le pida confirmación de cosas obvias.
+- **Proyecto hermano: `cooper-validador`** (https://github.com/benja2203/cooper-validador).
+  Herramienta Python de línea de comandos que revisa, en solo lectura, que la
+  configuración de un recinto en Cooper esté completa y coincida con la
+  planilla Excel, **antes** de ir a probar el hardware con LabFlow. Ver la
+  sección "Relación con cooper-validador" al final.
 
 ## Reglas y convenciones que hay que respetar sí o sí
 
@@ -37,289 +44,255 @@ Pass/Fail/Blocked/N/A, agregar comentarios/evidencia, y exportar un reporte
    "Controlador". Hay una constante ofuscada
    `['mod', 'berry'].join('')` en `App.jsx` solo para migración de datos
    legacy — no tocarla ni "limpiarla".
-2. **Los IDs de las pruebas son posicionales**: `community-{communityId}-{baseId}-test-{index}`,
-   donde `index` es la posición dentro del array `tests` de cada dispositivo
-   en `deviceCatalog.jsx`. Esto significa que **nunca hay que insertar o
-   reordenar pruebas en el medio de un array `tests` existente** — siempre
-   agregar pruebas nuevas **al final**. Si se inserta en el medio, los
-   resultados ya guardados (Pass/Fail/comentarios) de instalaciones
-   existentes quedan pegados al índice equivocado y aparecen mezclados con
-   una prueba distinta a la que realmente se contestó. Esto no está
-   validado por código, es una convención que hay que mantener a mano. Ya
-   pasó un bug real relacionado a esto (ver StickerTag/Anti-Passback más
-   abajo, aunque en ese caso el problema fue otro: agregar tests a un
-   dispositivo que no debía recibirlos).
-3. **`npm run build` antes de dar por terminado cualquier cambio.** Es la
-   única verificación automática que hay (no hay tests, no hay lint
-   configurado que se corra en CI). No hay navegador headless disponible en
-   el entorno de Claude Code usado hasta ahora (no está instalado
-   `chromium-cli`), así que la verificación fue siempre: build limpio +
-   `npm run dev` levantando sin errores en consola — nunca se pudo confirmar
-   visualmente con captura de pantalla. Si la sesión nueva sí tiene esa
-   capacidad, usarla es mejor que lo que se hizo hasta ahora.
-4. **Después de cada cambio, commitear y pushear a GitHub** (`git add` de los
-   archivos tocados explícitamente, nunca `-A` a ciegas; commit con mensaje
-   descriptivo en español explicando el *por qué*; `git push origin master`).
-   Esto lo pidió el usuario explícitamente a mitad de la sesión anterior y
-   se mantuvo desde ahí. `gh` CLI ya está autenticado en esta máquina; si
-   `git push` falla pidiendo contraseña por un askpass gráfico que no existe
-   en el entorno, correr `gh auth setup-git` y reintentar (ya pasó una vez,
-   así se resolvió).
-5. No usar `git push --force`, `git reset --hard` ni nada destructivo sin
-   pedir confirmación explícita primero.
+2. **IDs de prueba estables por contenido** (desde el commit `33d2aec`):
+   `community-{communityId}-{baseId}-test-{hash}`, donde `hash` es un FNV-1a
+   del **texto de la prueba** (`createTaskId` en `checklist.js`). Consecuencias:
+   - Insertar, reordenar o agregar pruebas en cualquier lugar del catálogo ya
+     **no** mueve los resultados guardados de las demás pruebas.
+   - **Cambiar la redacción de una prueba la "resetea"** (su resultado viejo
+     queda huérfano). Si se corrige un texto de una prueba ya usada en
+     instalaciones reales, hay que asumir eso o agregar una migración.
+   - Si dos pruebas de un mismo dispositivo tienen exactamente el mismo
+     texto, se desambiguan con sufijo `-1`, `-2`.
+   - Hubo una migración única del esquema viejo posicional
+     (`test-{índice}`) al nuevo, controlada por la key
+     `qa-labflow-taskid-migration-v1`. No eliminarla.
+3. **`npm run build` antes de dar por terminado cualquier cambio.** No hay
+   tests unitarios ni lint en CI. `playwright` está como devDependency y se
+   usó para verificar flujos reales en el navegador (migraciones, multivalidación,
+   round-trip de export/import). Si la sesión tiene navegador, verificar con
+   Playwright es mejor que solo el build.
+4. **Git**: `git add` de los archivos tocados explícitamente (nunca `-A` a
+   ciegas); mensaje en español explicando el *por qué*; rama + PR. Nada de
+   `git push --force`, `git reset --hard` ni nada destructivo sin
+   confirmación explícita.
+5. **Al agregar pruebas nuevas al catálogo, revisar su clasificación** en
+   `testClassification.js` (Tipo de prueba / Impacto) y sumar un
+   `CATEGORY_OVERRIDES` si cae mal. Ver "Tabla de fallas".
 
-## Modelo de datos (resumen — ver `deviceCatalog.jsx` y `App.jsx` para el detalle)
+## Modelo de datos (resumen — ver `deviceCatalog.jsx`, `accessConfig.js` y `App.jsx`)
 
 ```
 community = {
   id, name, technicianName, installerName,
   modules: string[],              // ['invitaciones', 'remoto', 'qrcarnet']
   rules: {
-    antipassback: bool, antipassbackDoorIds: string[],
-    multivalidation: bool, multiFactors: string[],
-    cancelInvitation: bool, cancelInvitationDoorIds: string[],
+    antipassback: bool,      antipassbackDoorIds: string[],
+    cancelInvitation: bool,  cancelInvitationDoorIds: string[],
+    multivalidation: bool,   multivalidationDoorIds: string[],
   },
   nodes: [{                       // cada nodo = un controlador físico
     id, type: 'controller', label,
-    doors: [{ id, name, zone, type }],
+    doors: [{ id, name, zone, type }],   // type: peatonal|vehicular|torniquete|barrera|porton|perimetral
     peripherals: [{
-      type: 'qr'|'stickertag'|'lpr'|'facial'|'guardDesk'|'guardPda'|'hardbutton',
+      type: 'qr'|'stickertag'|'lpr'|'facial'|'guardDesk'|'guardPda'|'hardbutton'|'monitor',
       qty,
       instances: [{
-        id, label, doorId, direction, port, portNote, ip,
-        relaySource, relays[], relayNote, actionSeconds,
-        cameraEnabled, cameraIp,       // solo qr y stickertag
-        cardReaderEnabled,             // solo guardDesk (lector externo de carnet por deslizamiento)
+        id, label, doorId, direction,       // direction: entrada|salida|bidireccional
+        port, portNote, ip,
+        relaySource,                        // 'controller' | 'device' (relé integrado)
+        relays[],                           // 'R1'..'R8' | 'OTRO' (ej. Moxa)
+        relayNote, actionSeconds,
+        cameraEnabled, cameraIp,            // solo qr y stickertag (CAMERA_CAPABLE_TYPES)
+        cardReaderEnabled,                  // solo guardDesk (lector externo de carnet)
+        signalLightEnabled, signalLightRelay, signalLightSeconds,  // solo lpr (luz/señalizador)
       }],
     }],
   }],
 }
 ```
 
-**Catálogo de dispositivos** (`src/data/deviceCatalog.jsx`, objeto
-`DEVICE_CATALOG`): cada entrada tiene `id`, `name`, `role`
-(`controller`|`peripheral`|`optionalModule`), `phase`, `icon`, `tests: []`
-(array de strings, orden importa — ver regla #2 arriba).
+**Catálogo de dispositivos** (`src/data/deviceCatalog.jsx`, `DEVICE_CATALOG`):
+cada entrada tiene `id`, `name`, `role`
+(`controller`|`peripheral`|`optionalModule`), `phase`, `icon`, `tests: []`.
 
-- **Periféricos** (`role: 'peripheral'`): `qr`, `stickertag`, `lpr`, `facial`,
-  `guardDesk`, `guardPda`, `hardbutton`.
-- **Módulos opcionales** (`role: 'optionalModule'`): `invitaciones`,
-  `remoto`, `qrcarnet` (este último con `tests: []`, ver más abajo por qué).
+- **Controlador**: `controller`.
+- **Periféricos**: `qr`, `stickertag`, `lpr`, `facial` (trae su propio QR
+  integrado), `guardDesk`, `guardPda`, `hardbutton`, `monitor` (solo
+  visualización en tiempo real, sin puerta ni relé).
+- **Módulos opcionales**: `invitaciones`, `remoto`, `qrcarnet` (este último
+  con `tests: []`: solo habilita pruebas `[Carnet]` en QR/Facial; ver
+  "Decisiones").
+
+## Cómo se arma el checklist (`src/utils/checklist.js`)
+
+`buildChecklistByPhases(community)` recorre la topología y, por cada
+dispositivo, toma las pruebas base del catálogo y les **inyecta pruebas
+dinámicas** según configuración:
+
+- **Anti-Passback** y **Cancelar Invitación**: por puerta. Aplican a
+  `qr`, `lpr`, `facial`, `guardDesk`, `guardPda` (`ACCESS_DEVICES`).
+  StickerTag **no** recibe Anti-Passback aunque comparta puerta. Cancelar
+  Invitación aplica a QR/Facial solo si el módulo Invitaciones o Carnet está
+  activo; la salida siempre se permite.
+- **Multivalidación**: se marca **explícitamente por puerta**
+  (`rules.multivalidationDoorIds`). Compartir puerta **no** implica
+  multivalidación (una puerta puede aceptar Facial O StickerTag O LPR como
+  alternativas). Marcada la puerta, `computeDoorFactors` calcula solo si es
+  doble o triple según lo conectado (LPR / Facial / QR / StickerTag; la
+  Facial aporta además su QR integrado como factor). Cada factor agrega su
+  propio pipeline de pruebas (`MULTIVALIDATION_FACTOR_TESTS`). Las pruebas no
+  asumen un orden entre factores (se quitó "LPR se valida primero" y la de
+  patente en lista negra).
+- **Cámara IP** (QR/StickerTag), **Lector de carnet** (Desk), **Señalización
+  de luz** (LPR): flags por instancia que agregan pruebas, no dispositivos.
+- **`[Carnet]` / `[Invitaciones]`** en QR/Facial según módulos activos.
+- Un módulo con `tests.length === 0` no genera tarjeta.
+
+`stripIconsForSnapshot` / `hydrateSnapshotIcons` sirven para la foto
+congelada de un proyecto cerrado.
 
 ## Archivos clave
 
 | Archivo | Qué hace |
 |---|---|
-| `src/App.jsx` | Estado global (todo vive acá vía `useLocalStorageState`), normalización/migración de datos legacy, import/export JSON, wiring de todos los handlers hacia los componentes. |
+| `src/App.jsx` | Estado global (vía `useLocalStorageState`), migraciones de datos legacy (incluida la de IDs de prueba), import/export JSON, archivar, wiring de handlers. |
 | `src/data/deviceCatalog.jsx` | Catálogo de dispositivos/módulos y sus pruebas base. |
-| `src/constants/accessConfig.js` | Tipos de puerta, opciones de relé/puerto, `CAMERA_CAPABLE_TYPES`, `CARD_READER_CAPABLE_TYPES`, `DEFAULT_INSTANCE_LINK`. |
-| `src/constants/testStatus.js` | Enum de estado de prueba (`pending/pass/fail/blocked/na`) con labels y clases Tailwind. |
-| `src/constants/observationScopes.js` | `PROCESS_SCOPE` ("Proceso/Documentación") + resolver de labels de alcance para Observaciones Generales. |
-| `src/constants/observationStatus.js` | Estado de una Observación General: `pending`/`in_review`/`resolved`, con resolver compatible con datos viejos (que solo tenían `resolved: boolean`). |
-| `src/utils/checklist.js` | `buildChecklistByPhases(community)`: arma el checklist completo a partir de topología + reglas + catálogo. Toda la lógica de inyección dinámica de pruebas (Anti-Passback, Cancelar Invitación, Multivalidación, Cámara IP, Lector de Carnet, `[Carnet]`/`[Invitaciones]` en QR/Facial) vive acá. También `stripIconsForSnapshot`/`hydrateSnapshotIcons` (para el snapshot de proyecto cerrado, ver abajo). |
-| `src/utils/checklistFilters.js` | Filtrado del checklist por Estado/Fase/Dispositivo + cálculo de progreso por chip. |
-| `src/utils/report.js` | `createChecklistSummary`, `getReportIssues` (con soporte de notas de dispositivo), `hasChecklistFailuresWithoutComment`, `getTechnicalDeviceReport` (ficha técnica puertas/relés), `buildReportPayload` (para exportar JSON). |
-| `src/utils/generalReport.js` | Agregado cross-comunidad (todas las comunidades de este navegador): defectos por tipo de dispositivo, pruebas que más fallan, observaciones generales consolidadas. |
-| `src/utils/pdfReport.js` | Generación de PDF con `jsPDF` (reporte por comunidad, reporte general, ficha técnica). Usa un mini "writer" propio (`createPdfWriter`) para no repetir boilerplate de layout. |
-| `src/components/Sidebar.jsx` | Menú izquierdo: comunidades, Nueva Comunidad, Importar JSON, Reporte General. |
-| `src/components/CommunityForm.jsx` | Formulario de topología (controladores, puertas, periféricos, módulos, reglas). |
-| `src/components/Dashboard.jsx` | Vista principal de una comunidad: header/estado, filtros, Observaciones Generales, Excepción de Entrega, banner de Proyecto Cerrado, lista de fases/dispositivos. |
-| `src/components/PhaseSection.jsx` / `DeviceCard.jsx` / `TaskRow.jsx` | Jerarquía de render del checklist. `DeviceCard` tiene el banner de "Nota de dispositivo" y el botón "Marcar como…" en bloque. |
-| `src/components/ApprovalPanel.jsx` | Semáforo de aprobación automático (APTO/NO APTO/BLOQUEADO/EN PROGRESO). |
-| `src/components/ChecklistFilters.jsx` | Chips de filtro por Estado/Fase/Dispositivo con indicador de progreso. |
-| `src/components/GeneralObservations.jsx` | Notas generales (no atadas a una prueba puntual), con alcance y estado de 3 vías. |
-| `src/components/DeliveryDecision.jsx` | "Entregado bajo excepción" — decisión de negocio separada del estado técnico. |
-| `src/components/TechnicalSheetModal.jsx` / `ReportModal.jsx` | Ficha técnica y reporte final (pantalla). |
-| `src/components/GeneralReportView.jsx` | Pantalla de Reporte General (agregado cross-comunidad). |
+| `src/constants/accessConfig.js` | Tipos de puerta, sentidos, relés R1–R8/Otro, puertos, `DEFAULT_INSTANCE_LINK`, `CAMERA_CAPABLE_TYPES`, `CARD_READER_CAPABLE_TYPES`, `SIGNAL_LIGHT_CAPABLE_TYPES`. |
+| `src/constants/testStatus.js` | Estados de prueba (`pending/pass/fail/blocked/na`). |
+| `src/constants/observationScopes.js` / `observationStatus.js` | Alcance y estado (Pendiente/En revisión/Resuelta) de Observaciones Generales. |
+| `src/utils/checklist.js` | Armado del checklist + IDs por hash (ver arriba). |
+| `src/utils/checklistFilters.js` | Filtros por Estado/Fase/Dispositivo + progreso por chip. |
+| `src/utils/report.js` | Resumen, issues del reporte, ficha técnica (`getTechnicalDeviceReport`), `buildCommunityExportPayload`. |
+| `src/utils/testClassification.js` | `TEST_CATEGORIES`, `classifyTest`, `getDeviceDependencies` ("También afecta"), `getFailureTableRows`. |
+| `src/utils/testSessions.js` | Sesiones de prueba: duración, tiempo efectivo, formato. |
+| `src/utils/generalReport.js` | Agregado entre comunidades para el Reporte General. |
+| `src/utils/pdfReport.js` | PDFs con `jsPDF` (comunidad, general, ficha técnica, tabla de fallas en horizontal). |
+| `src/utils/externalBackup.js` | Envío opcional de la excepción de entrega a un Google Apps Script. |
+| `src/utils/storageUsage.js` | Uso de `localStorage` por categoría (cuota estimada 5 MB). |
+| `src/components/Sidebar.jsx` | Comunidades, Nueva, Importar JSON, Exportar varias, Reporte General, Respaldo externo, indicador de almacenamiento. |
+| `src/components/CommunityForm.jsx` | Formulario de topología, módulos y reglas por puerta. |
+| `src/components/Dashboard.jsx` | Vista de una comunidad: estado, sesiones de prueba, filtros, Observaciones Generales, excepción, proyecto cerrado, fases. |
+| `src/components/PhaseSection.jsx` / `DeviceCard.jsx` / `TaskRow.jsx` | Render del checklist; `DeviceCard` tiene la nota de dispositivo y "Marcar como…" en bloque. |
+| `src/components/ApprovalPanel.jsx` | Semáforo APTO / NO APTO / BLOQUEADO / EN PROGRESO. |
+| `src/components/DeliveryDecision.jsx` + `SignaturePad.jsx` | Entregado bajo excepción, con firma a mano. |
+| `src/components/TestSessionsPanel.jsx` | Inicio/término de sesiones de prueba. |
+| `src/components/ReportModal.jsx` / `TechnicalSheetModal.jsx` | Reporte final y ficha técnica en pantalla. |
+| `src/components/GeneralReportView.jsx` | Reporte General ejecutivo. |
+| `src/components/BulkExportModal.jsx` | Exportar varias comunidades en un `.zip`. |
+| `src/components/BackupSettingsModal.jsx` | URL del respaldo externo. |
+| `src/components/StorageUsageIndicator.jsx` | Barra de uso de `localStorage`. |
 
 ## LocalStorage keys en uso
 
 `qa-labflow-communities`, `qa-labflow-selected-community`,
 `qa-labflow-task-results`, `qa-labflow-general-observations`,
 `qa-labflow-delivery-exceptions`, `qa-labflow-closed-projects`,
-`qa-labflow-device-notes`, `qa-labflow-test-sessions`.
+`qa-labflow-device-notes`, `qa-labflow-test-sessions`,
+`qa-labflow-backup-webhook-url`, `qa-labflow-taskid-migration-v1` (bandera de
+migración, no datos).
 
-**Sesiones de prueba** (`qa-labflow-test-sessions`, `{ [communityId]: [{ id, startedAt, endedAt|null }] }`):
-registran a qué hora se empezó y terminó de probar. Son una lista y no un
-único inicio/fin porque las pruebas se cortan a mitad: se manda un reporte
-parcial (sale "En curso" + aviso de reporte parcial) y después se retoma en
-otra sesión. El reporte muestra primer inicio, último término y tiempo
-efectivo (suma de sesiones, sin las pausas). Cerrar el proyecto cierra la
-sesión abierta. Lógica en `src/utils/testSessions.js`, UI en
-`TestSessionsPanel.jsx`.
+## Funcionalidades (estado actual)
 
-**Tabla "Detalle de pruebas con falla o bloqueo"** (pedido del arquitecto):
-va debajo del Resumen ejecutivo, en páginas horizontales propias del PDF, una
-fila por prueba en Fail/Blocked con columnas Fase · Módulo/método · Equipo ·
-Prueba · Tipo de prueba · Estado · Impacto · También afecta. Es una grilla
-plana (la Fase se repite en cada fila, no es título de grupo) porque el
-arquitecto la pasa a Excel y de ahí a Looker para comparar entre proyectos.
-"Tipo de prueba" e "Impacto" son categorías FIJAS (`TEST_CATEGORIES` en
-`src/utils/testClassification.js`), no texto libre, justamente para poder
-agruparlas. La clasificación se calcula desde el texto de la prueba
-(palabras clave + `CATEGORY_OVERRIDES` para los casos que engañan), así
-funciona también con proyectos cerrados y JSON importados. **Al agregar
-pruebas nuevas al catálogo, revisar en qué categoría caen** y sumar un
-override si quedan mal. "También afecta" se deriva de la topología
-(controlador → todo lo conectado; periférico → su puerta + módulos
-Invitaciones/Carnet si es QR/Facial + reglas de esa puerta).
+1. **Filtros de checklist** por Estado/Fase/Dispositivo con progreso por chip.
+2. **Tres capas de observaciones** (no mezclar, ver "Decisiones"):
+   comentario por prueba → nota por dispositivo → Observaciones Generales
+   (con alcance por tipo de dispositivo o "Proceso/Documentación", y estado
+   Pendiente / En revisión / Resuelta). Fecha/hora de cada observación visible
+   en pantalla y PDF.
+3. **Nota de dispositivo** (`deviceNotes[deviceId] = {status, comment}`):
+   marca todas las pruebas de un equipo en bloque y el motivo aparece **una
+   sola vez** en el reporte ("aplica a N pruebas"). Una prueba editada aparte
+   sale con su propio detalle.
+4. **Aprobación automática** (`getFinalLabStatus`): APTO / NO APTO /
+   BLOQUEADO / EN PROGRESO, siempre derivada de los resultados.
+5. **Entregado bajo excepción**: decisión de negocio aparte, con quién
+   autoriza, motivo y **firma digital** (canvas). Se muestra como badge junto
+   al estado, no lo reemplaza. Opcionalmente se respalda en Google Sheets vía
+   un Apps Script Web App configurable (`externalBackup.js`).
+6. **Smartki Guard separado en Desk y PDA** (flujos y hardware distintos),
+   con migración `type: 'guard'` → `'guardDesk'`. Desk/PDA y Monitor quedan
+   fuera de la ficha técnica de puertas/relés (`DOOR_RELAY_EXEMPT_TYPES`).
+7. **Reglas por puerta**: Anti-Passback, Cancelar Invitación, Multivalidación
+   (ver "Cómo se arma el checklist").
+8. **Cerrar proyecto**: guarda una **foto congelada** (checklist sin íconos +
+   resultados + notas) en `qa-labflow-closed-projects`; el checklist deja de
+   recalcularse desde el catálogo y todo queda en solo lectura. "Reabrir"
+   descarta la foto (estado único, sin historial), con confirmación.
+9. **Archivar proyecto cerrado**: descarga el JSON completo y lo saca de
+   `localStorage` (con confirmación). Indicador de almacenamiento en el
+   Sidebar que avisa al acercarse a ~5 MB.
+10. **Importar / Exportar JSON** por comunidad (incluye foto de cierre,
+    sesiones, excepción firmada; remapeo de IDs al reimportar) y **Exportar
+    varias** en un único `.zip` (un JSON por proyecto, `fflate`). Cada JSON es
+    importable por separado.
+11. **Sesiones de prueba** (`qa-labflow-test-sessions`,
+    `{ [communityId]: [{ id, startedAt, endedAt|null }] }`): una lista porque
+    las pruebas se cortan y se retoman. El reporte muestra primer inicio,
+    último término y tiempo efectivo (sin pausas), y avisa si es un reporte
+    parcial. Cerrar el proyecto cierra la sesión abierta.
+12. **Tabla "Detalle de pruebas con falla o bloqueo"** (pedido del
+    arquitecto): bajo el Resumen ejecutivo, páginas horizontales en el PDF, una
+    fila por prueba Fail/Blocked: Fase · Módulo/método · Equipo · Prueba ·
+    Tipo de prueba · Estado · Impacto · También afecta. Grilla plana (la fase
+    se repite) porque se lleva a Excel y Looker. Tipo e Impacto son
+    categorías **fijas** calculadas desde el texto (palabras clave +
+    `CATEGORY_OVERRIDES`), así funciona con proyectos cerrados e importados.
+    "También afecta" se deriva de la topología.
+13. **Reporte General** (todas las comunidades **de este navegador**):
+    frase-resumen, observaciones de proceso/documentación vs fallas técnicas
+    confirmadas, distribución de estados, incidencias por instalador, defectos
+    por dispositivo, detalle por proyecto con el peor estado primero. PDF con
+    paridad.
+14. **Reporte por comunidad**: PDF compacto (recomendado) y completo; sin
+    branding "QA LabFlow". Se quitó el recuadro "Instalación no lista para QA"
+    del reporte por proyecto (duplicaba Observaciones Generales).
 
-## Qué se construyó en la sesión anterior (en orden aproximado)
+## Decisiones de diseño importantes (el *por qué*)
 
-Partiendo de una base que ya tenía: mapeo puertas/relés, ficha técnica,
-aprobación automática, importar JSON — se agregó:
+- **Tres capas de observaciones, no mezclar.** Si se pide "un comentario en
+  bloque" o similar, preguntar en qué capa va antes de implementar.
+- **El estado técnico nunca se modifica a mano.** Las decisiones de negocio
+  van aparte (`deliveryException`).
+- **"Cerrar proyecto" es un estado único, no un historial.** Cerrar/reabrir
+  varias veces conservando versiones sería una feature nueva.
+- **El Reporte General es local-only.** Un reporte con todos los técnicos
+  requiere backend o un mecanismo de fusión de exports: decisión de
+  arquitectura, no un cambio chico.
+- **Multivalidación se marca por puerta**, nunca se infiere solo de que haya
+  varios lectores en la misma puerta (eso generó falsos positivos).
+- **Módulos "solo-flag"** (`tests: []`, caso `qrcarnet`) son válidos; el
+  armado del checklist no genera tarjeta vacía para ellos.
+- **Categorías de la tabla de fallas fijas**, no texto libre, para poder
+  agrupar entre proyectos.
 
-1. **Filtros de checklist** (Estado/Fase/Dispositivo) con indicador visual de
-   progreso/completado por chip, para no tener que scrollear todo el
-   checklist para ver qué falta.
-2. **Observaciones Generales**: notas no atadas a una prueba puntual, con
-   alcance (tipo de dispositivo, o "Proceso/Documentación" para cosas como
-   "no me entregaron la plantilla de configuración"), listas para copiar a
-   un ticket. Más tarde se les agregó estado de 3 vías: **Pendiente / En
-   revisión / Resuelta** (reemplazó un booleano `resolved` inicial). Se
-   consolidan en el Reporte General entre todas las comunidades, con conteo
-   de las tres categorías.
-3. **"Entregado bajo excepción"**: decisión de negocio separada
-   deliberadamente del estado técnico (APTO/NO APTO/etc., que sigue
-   calculándose puro). Registra quién autoriza y el motivo. Se muestra como
-   badge junto al estado final, no lo reemplaza ni lo tapa.
-4. **Split de Smartki Guard en `guardDesk` y `guardPda`**: eran un solo
-   dispositivo, se separaron porque tienen flujos de uso y hardware
-   distintos (Desk = pantalla fija con formulario de visita, impresión de
-   QR, panel de apertura remota por desplegable de puertas; PDA = handheld
-   que escanea el carnet, pregunta Entrada/Salida, abre una puerta
-   específica o hace "registro sin apertura"). Migración automática de
-   comunidades viejas (`type: 'guard'` → `'guardDesk'`). Se agregó
-   `cardReaderEnabled` como flag por instancia (mismo patrón que
-   `cameraEnabled`) para el lector externo de carnet por deslizamiento del
-   Desk.
-5. **Regla "Cancelar Invitación"** (`rules.cancelInvitation` +
-   `cancelInvitationDoorIds`, configurada por puerta igual que
-   Anti-Passback): la visita/invitación/carnet se invalida en el primer
-   ingreso en las puertas seleccionadas; la salida siempre se permite
-   (regla de negocio). Aplica siempre a `guardDesk`/`guardPda`, y a
-   `qr`/`facial` solo cuando el módulo Invitaciones o Carnet está
-   habilitado.
-6. **Botón "Importar JSON" en el Sidebar** (antes solo se podía importar
-   desde adentro de una comunidad ya seleccionada).
-7. **Reporte General** (`GeneralReportView.jsx` + `generalReport.js`):
-   pantalla nueva, agregado de **todas las comunidades de este navegador**
-   (no cross-técnico, no hay backend). Muestra defectos por tipo de
-   dispositivo, ranking de pruebas que más fallan, observaciones generales
-   consolidadas, exportable a PDF. Nuevo ítem en el Sidebar, no cambia el
-   comportamiento por defecto de abrir en la última comunidad.
-8. **"Cerrar proyecto" / Proyecto Cerrado**: al cerrar, se guarda una
-   **foto congelada** (`checklistByPhases` sin íconos + `taskResults` +
-   `deviceNotes` de esa comunidad en ese momento) en
-   `qa-labflow-closed-projects`. Mientras está cerrado, el checklist deja
-   de recalcularse desde el catálogo en vivo — se muestra tal cual la foto,
-   así cambios futuros en las pruebas no le agregan pendientes a algo ya
-   entregado. Se bloquea edición de topología, reinicio de checklist y
-   resultados de pruebas (modo solo lectura en `TaskRow`/`DeviceCard`).
-   "Reabrir proyecto" **descarta la foto** (no hay historial de versiones,
-   es un estado único que se sobreescribe) y confirma con el usuario antes
-   de hacerlo. Integrado en export/import JSON con remapeo de IDs si la
-   comunidad cambia de id al reimportar.
-9. **Nota de dispositivo** (bulk status por dispositivo completo): en vez de
-   escribir el mismo comentario en cada una de las N pruebas de un
-   dispositivo (lo que inflaba mucho el reporte con texto repetido), se
-   guarda **un solo registro** `deviceNotes[deviceId] = {status, comment}`.
-   El estado de cada prueba individual se sigue marcando igual (para que
-   progreso/filtros/aprobación sigan exactos), pero el motivo se muestra
-   **una sola vez** en el reporte como "Nota de dispositivo — aplica a N
-   pruebas", colapsando las pruebas cubiertas en un solo bloque. Si después
-   se edita una prueba puntual de ese dispositivo por separado, esa sí
-   aparece aparte con su propio detalle — no afecta la nota general.
-10. **Limpieza visual del reporte final**: se sacó el branding "QA LabFlow"
-    (texto + ícono) del header, el emoji de candado en "Proyecto cerrado",
-    una frase redundante en el bloque de excepción de entrega, y se corrigió
-    que el color del borde de cada tarjeta de "Observaciones, Fallas y
-    Evidencia" derive del estado real (Fail=rojo, Blocked=ámbar, N/A=gris)
-    en vez de un gris fijo para las notas de dispositivo. **Pendiente
-    (mencionado pero no ejecutado)**: el usuario coincidió en que el reporte
-    tiene "mucho color" — quedó abierta la idea de sacar los colores
-    *decorativos* de sección (el morado de todo el bloque de Observaciones
-    Generales, el naranja de fondo del panel de excepción) y dejar color
-    solo donde informa algo (los badges de estado). No se hizo, es una
-    posible tarea futura si el usuario la retoma.
-11. **Tarjeta de conteo separada para Observaciones Generales** en el resumen
-    del reporte — a propósito **no se mezcló** con el conteo existente de
-    "Observaciones" (que cuenta fallas/bloqueos puntuales del checklist),
-    para no conflar un número objetivo ligado al resultado técnico con notas
-    más libres que pueden estar ya resueltas.
-12. **Varios ajustes/fixes puntuales**:
-    - Se sacaron las pruebas "Enviar por correo"/"Enviar por WhatsApp" de
-      `guardDesk` (funcionalidad configurable pero que no se usa
-      actualmente).
-    - Se eliminó el módulo standalone "Carnet / QR Cédula" (sus 2 pruebas
-      propias) porque no se usaba — **pero esto rompió sin querer** la
-      posibilidad de habilitar las pruebas `[Carnet]` integradas en QR/Facial
-      para comunidades nuevas, porque esas pruebas dependen de
-      `enabledModules.includes('qrcarnet')` y ya no había forma de
-      seleccionar ese módulo. Se corrigió reagregando `qrcarnet` como módulo
-      opcional seleccionable pero **sin pruebas propias** (`tests: []`), con
-      una descripción custom ("no agrega tarjeta propia, solo habilita
-      pruebas en QR/Facial"). `buildChecklistByPhases` ahora omite crear
-      tarjeta para un módulo con `tests.length === 0`, para no mostrar una
-      tarjeta vacía "0 de 0". **Ojo con este patrón** si se agregan más
-      módulos "solo-flag" en el futuro.
-    - Se excluyó `guardDesk`/`guardPda` de la Ficha Técnica de
-      puertas/relés/IP (`getTechnicalDeviceReport`, constante
-      `DOOR_RELAY_EXEMPT_TYPES`): estos dispositivos no están atados a una
-      puerta ni un relé específico por diseño (abren cualquier puerta, el
-      relé varía según cuál), así que aparecer en "sin puerta asignada / sin
-      relé configurado" era una falsa alarma.
-    - Se sacó `stickertag` de `ACCESS_DEVICES` en `checklist.js`: Anti-Passback
-      se configura **por puerta**, así que un StickerTag que compartía puerta
-      con un lector Facial/QR con antipassback heredaba esas pruebas sin
-      corresponder.
+## Pendientes conocidos
 
-## Decisiones de diseño importantes (el *por qué*, no solo el *qué*)
+- **Menos color decorativo en el reporte**: sacar los colores de sección (el
+  morado de Observaciones Generales, el naranja de fondo de la excepción) y
+  dejar color solo donde informa (badges de estado). Conversado, no hecho.
+- **Integración con cooper-validador**: en conversación (ver abajo).
 
-- **Tres capas de observaciones, cada una con propósito distinto — no
-  mezclar**: comentario por prueba puntual (`taskResults[id].comment`) →
-  nota por dispositivo completo (`deviceNotes[deviceId]`, para "este equipo
-  entero quedó bloqueado/reemplazado") → Observaciones Generales (notas
-  transversales, listas para ticket, no ligadas a un dispositivo ni prueba
-  específica). Si se pide "agregar un comentario en bloque" o similar, hay
-  que preguntar en qué capa corresponde antes de implementar.
-- **El estado técnico (APTO/NO APTO/BLOQUEADO/EN PROGRESO) nunca se
-  modifica manualmente.** Es siempre derivado puro de los resultados de las
-  pruebas (`getFinalLabStatus(summary)`). Decisiones de negocio como
-  "se entrega igual aunque no esté Apto" se registran aparte
-  (`deliveryException`), nunca sobreescribiendo el estado calculado.
-- **"Cerrar proyecto" es un estado único, no un historial.** Se decidió así
-  explícitamente (más simple para empezar) — si en algún momento el usuario
-  pide poder reabrir y cerrar varias veces sin perder la versión anterior,
-  eso es una feature nueva, no algo que ya exista.
-- **El Reporte General es local-only, a propósito.** No hay backend, así que
-  solo agrega comunidades del navegador actual. Si se pide "que el equipo
-  vea el reporte de todos los técnicos", eso requiere una decisión de
-  arquitectura mayor (backend o algún mecanismo de fusión de exports), no
-  es un cambio chico.
-- **Los módulos opcionales pueden no tener pruebas propias**
-  (`tests: []`) si su único propósito es habilitar pruebas en otros
-  dispositivos (caso `qrcarnet`). `buildChecklistByPhases` ya contempla este
-  caso y no genera una tarjeta vacía para ellos.
+## Relación con cooper-validador
+
+Los dos proyectos son dos etapas del mismo proceso de certificación:
+
+1. Servicio técnico avisa que la instalación está lista.
+2. **cooper-validador** revisa desde el escritorio la configuración en Cooper
+   (y contra la planilla Excel): equipos faltantes/sobrantes, relés, puertas,
+   controladores, IP, Sync, online/offline, versiones, multivalidación. Si hay
+   errores, se devuelve a servicio técnico con su informe HTML.
+3. Sin errores, se va a laboratorio/terreno y se prueba el hardware con
+   **LabFlow**.
+
+Equivalencias útiles entre ambos modelos:
+
+| Cooper / validador | LabFlow |
+|---|---|
+| `QR` (número en `local_ip`) | `qr` |
+| `ANTENA` (ZK, sticker tag) | `stickertag` |
+| `CAMARA` (LPR, con IP) | `lpr` |
+| `ROSTRO` (panel facial, con IP) | `facial` |
+| `PDA` (Smartki Guard / Desk; Cooper no los distingue) | `guardDesk` / `guardPda` |
+| `APP` (Smartki, control remoto) | módulo `remoto` |
+| Canal relé 480/481/482/483/472/473/474 | `R1`…`R7` (R8 sin confirmar en Cooper) |
+| `...-controller-N` | nodo `controller` N |
+| Registros con salidas encadenadas (panel + QR + relé) | puerta en `multivalidationDoorIds` |
 
 ## Qué adjuntarle a la sesión de IA nueva
 
-1. **Este archivo completo** (`PROJECT_CONTEXT.md`) — es el resumen del
-   *por qué*, las decisiones y las trampas conocidas, que no se ven leyendo
-   el código solo.
-2. **Si la sesión nueva tiene acceso al repo/filesystem** (por ejemplo, otra
-   sesión de Claude Code apuntando a esta misma carpeta): con este
-   documento alcanza, el código es la fuente de verdad del estado actual —
-   que lea directamente `deviceCatalog.jsx`, `checklist.js`, `App.jsx` y
-   `report.js` para el detalle exacto.
-3. **Si la sesión nueva NO tiene acceso al repo** (chat sin archivos, por
-   ejemplo): además de este documento, conviene adjuntar el contenido de
-   estos archivos puntuales, que son los que concentran la lógica de
-   negocio no obvia:
-   - `src/data/deviceCatalog.jsx`
-   - `src/utils/checklist.js`
-   - `src/utils/report.js`
-   - `src/App.jsx`
-4. Contale a la IA nueva **qué tarea puntual querés que haga** — este
-   documento da el contexto general, pero no reemplaza decirle el pedido
-   específico de la sesión (igual que se hizo acá turno a turno).
+1. **Este archivo completo.**
+2. Si la sesión tiene acceso al repo, con esto alcanza: que lea
+   `deviceCatalog.jsx`, `checklist.js`, `App.jsx` y `report.js`.
+3. Si **no** tiene acceso al repo: adjuntar además esos cuatro archivos.
+4. Decirle a la IA **qué tarea puntual** se quiere en esa sesión.
