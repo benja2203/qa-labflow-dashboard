@@ -261,7 +261,7 @@ migración, no datos).
 - **Menos color decorativo en el reporte**: sacar los colores de sección (el
   morado de Observaciones Generales, el naranja de fondo de la excepción) y
   dejar color solo donde informa (badges de estado). Conversado, no hecho.
-- **Integración con cooper-validador, etapa 2** (ver abajo): mostrar y hacer cumplir `cooperValidation`.
+- **Integración con cooper-validador**: probar con un recinto real (Bodenor). Etapa 3 opcional (ver abajo).
 
 ## Relación con cooper-validador
 
@@ -310,16 +310,30 @@ validador necesita credenciales de Cooper y su API; LabFlow es sin backend).
   - El resultado viaja en `community.cooperValidation`: `{ formato,
     generadoEl, recinto, conPlanilla, equiposCooper, equiposPlanilla,
     errores, advertencias, listoParaQA, hallazgos: [{regla, severidad,
-    mensaje, donde, sugerencia}], avisosPlanilla, notasExportacion }`. Hoy
-    LabFlow lo **conserva** (el spread de `normalizeCommunity`) pero no lo
-    muestra.
-- **Etapa 2 (pendiente, en LabFlow)**: "Fase 0 / Configuración validada en
-  Cooper" con fecha, semáforo y hallazgos. Decisión del usuario: con errores
-  **avisa y bloquea** las pruebas hasta que se corrija (volver a validar y
-  reimportar); el reporte final dice cuándo se validó y con qué resultado.
-  Ojo: reimportar hoy crea una comunidad nueva; la etapa 2 necesita poder
-  reemplazar `cooperValidation` (y la topología) de una comunidad existente
-  sin perder resultados.
+    mensaje, donde, sugerencia}], avisosPlanilla, notasExportacion }`.
+- **Etapa 2 (hecha, en LabFlow)** — lógica en `src/utils/cooperValidation.js`,
+  panel en `src/components/CooperValidationPanel.jsx`:
+  - **Fase 0 en el Dashboard**: fecha, Cooper vs planilla, errores y
+    advertencias. Sin validación muestra cómo obtenerla.
+  - **Bloqueo** (decisión del usuario): con `errores > 0` el checklist, las
+    sesiones de prueba y "Cerrar proyecto" quedan bloqueados
+    (`isBlockedByValidation` → `readOnly`). El estado técnico
+    (APTO/NO APTO…) **no** se toca: sigue siendo derivado puro de las pruebas.
+  - **Reimportar el mismo recinto** (mismo `cooperValidation.recinto.id`, no
+    cerrado) pregunta si actualizar la comunidad existente
+    (`mergeReimportedCommunity`): topología nueva del validador + se conserva
+    lo hecho a mano (técnico, instalador, módulos, tipo de puerta,
+    Anti-Passback, Cancelar Invitación, Desk/PDA, cámara IP, lector de carnet,
+    tiempos). Los resultados no se pierden porque el validador genera ids
+    **estables** de puertas (`door-c{idPuertaCooper}`) y equipos
+    (`{tipo}-{identificador}@{puerta}`). La validación anterior queda en
+    `community.cooperValidationHistory` (resumen).
+  - **Hallazgos como Observaciones Generales**: cada ERROR pasa a una
+    observación de Proceso/Documentación (`source: 'cooper-validador'`,
+    `findingKey`). Al reimportar, las que ya no aparecen se marcan Resueltas
+    con `resolvedNote`; las advertencias no se convierten.
+  - **Reporte (pantalla y PDF)**: sección "Fase 0 · Configuración en Cooper"
+    (`getValidationReportText`) antes de "Tiempo de pruebas".
 - **Etapa 3 (opcional)**: servicio local que le dé a LabFlow un botón
   "Validar en Cooper", si el paso por archivo resulta molesto.
 

@@ -15,6 +15,7 @@ import {
   Server,
   ShieldAlert,
   Timer,
+  DatabaseZap,
   Wrench,
   X,
   Zap,
@@ -33,6 +34,7 @@ import {
 } from '../utils/report.js';
 import { describeSession, formatDuration, getTestingSummary } from '../utils/testSessions.js';
 import { getFailureTableRows } from '../utils/testClassification.js';
+import { getCooperValidation, getValidationErrors, getValidationReportText } from '../utils/cooperValidation.js';
 
 const FAILURE_TABLE_HEADERS = ['Fase', 'Módulo / método', 'Equipo', 'Prueba', 'Tipo de prueba', 'Estado', 'Impacto', 'También afecta'];
 
@@ -171,6 +173,8 @@ export default function ReportModal({
   }, 0) || 0;
 
   const isCompactReport = reportMode === 'compact';
+  const cooperValidation = getCooperValidation(selectedCommunity);
+  const cooperErrors = getValidationErrors(cooperValidation);
 
   const handleDownloadPdf = async () => {
     if (isDownloadingPdf) return;
@@ -280,6 +284,29 @@ export default function ReportModal({
                   Hay pruebas en Fail o Blocked sin observación técnica. El reporte puede revisarse, pero no debería cerrarse hasta completar esos comentarios.
                 </div>
               )}
+
+              <section className="pdf-avoid-break mb-8">
+                <h3 className="mb-4 flex items-center gap-2 border-b-2 border-slate-200 pb-2 text-lg font-black text-slate-800">
+                  <DatabaseZap className="h-5 w-5 text-blue-500" />
+                  Fase 0 · Configuración en Cooper
+                </h3>
+                <div className={`rounded-xl border p-4 text-sm font-semibold leading-6 ${
+                  !cooperValidation
+                    ? 'border-slate-200 bg-white text-slate-500'
+                    : cooperErrors.length > 0
+                      ? 'border-red-200 bg-red-50 text-red-800'
+                      : 'border-green-200 bg-green-50 text-green-800'
+                }`}>
+                  {getValidationReportText(selectedCommunity)}
+                  {cooperErrors.length > 0 && (
+                    <ul className="mt-2 list-disc pl-5 text-xs font-medium">
+                      {cooperErrors.map((finding, index) => (
+                        <li key={index}>[{finding.regla}] {finding.mensaje}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </section>
 
               <section className="pdf-avoid-break mb-8">
                 <h3 className="mb-4 flex items-center gap-2 border-b-2 border-slate-200 pb-2 text-lg font-black text-slate-800">

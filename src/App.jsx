@@ -24,6 +24,13 @@ import BackupSettingsModal from './components/BackupSettingsModal.jsx';
 import BulkExportModal from './components/BulkExportModal.jsx';
 import { sendExceptionBackup } from './utils/externalBackup.js';
 import { createTestSession } from './utils/testSessions.js';
+import {
+  findCommunityForRecinto,
+  getCooperValidation,
+  isBlockedByCooperValidation,
+  mergeReimportedCommunity,
+  syncCooperObservations,
+} from './utils/cooperValidation.js';
 
 
 
@@ -1047,6 +1054,41 @@ export default function App() {
       const importedClosedProject = importStripResults ? null : parsedClosedProject;
       const importedDeviceNotes = importStripResults ? {} : parsedDeviceNotes;
       const importedTestSessions = importStripResults ? [] : parsedTestSessions;
+      const importedValidation = getCooperValidation(community);
+
+      // Archivo del validador de un recinto que ya está en LabFlow: se
+      // actualiza esa comunidad (topología + validación) en vez de duplicarla,
+      // conservando resultados de pruebas y lo completado a mano.
+      const existingForRecinto = importedValidation
+        ? findCommunityForRecinto(communities, importedValidation.recinto?.id)
+        : null;
+      if (existingForRecinto && !closedProjects[existingForRecinto.id]?.closed) {
+        const errorsText = importedValidation.errores > 0
+          ? `trae ${importedValidation.errores} error(es): las pruebas quedarán bloqueadas hasta corregirlos`
+          : 'no trae errores de configuración';
+        const update = window.confirm(
+          `"${existingForRecinto.name}" ya está en LabFlow. ¿Actualizarla con esta validación?\n\n`
+          + `La nueva validación ${errorsText}. Se conservan los resultados de pruebas, `
+          + 'observaciones y lo completado a mano (técnico, reglas, tipo de puerta, módulos).\n\n'
+          + 'Cancelar = importarla como una comunidad nueva.'
+        );
+        if (update) {
+          const merged = normalizeCommunity(
+            mergeReimportedCommunity(normalizeCommunity(existingForRecinto), community)
+          );
+          setCommunities(prev => prev.map(item => (item.id === existingForRecinto.id ? merged : item)));
+          setGeneralObservations(prev => ({
+            ...prev,
+            [existingForRecinto.id]: syncCooperObservations(prev[existingForRecinto.id] || [], importedValidation),
+          }));
+          setSelectedCommunityId(existingForRecinto.id);
+          setView('dashboard');
+          setShowReport(false);
+          window.alert(`Comunidad "${merged.name}" actualizada con la validación de Cooper.`);
+          return;
+        }
+      }
+
       const importedCommunity = normalizeCommunity(community);
 
       // Conserva el id original; si choca con uno existente, genera uno nuevo
@@ -1080,7 +1122,12 @@ export default function App() {
       setCommunities(prev => [...prev, communityToAdd]);
       setTaskResults(prev => ({ ...prev, ...remappedResults }));
       setDeviceNotes(prev => ({ ...prev, ...remappedDeviceNotes }));
-      setGeneralObservations(prev => ({ ...prev, [finalId]: importedObservations }));
+      setGeneralObservations(prev => ({
+        ...prev,
+        [finalId]: importedValidation
+          ? syncCooperObservations(importedObservations, importedValidation)
+          : importedObservations,
+      }));
       if (importedDeliveryException) {
         setDeliveryExceptions(prev => ({ ...prev, [finalId]: importedDeliveryException }));
       }
@@ -1198,6 +1245,7 @@ export default function App() {
               onClearDeliveryException={handleClearDeliveryException}
               onRetryDeliveryExceptionBackup={handleRetryDeliveryExceptionBackup}
               isClosed={isCommunityClosed}
+              isBlockedByValidation={!isCommunityClosed && isBlockedByCooperValidation(selectedCommunity)}
               closedAt={currentClosedProject?.closedAt || null}
               onCloseProject={handleCloseProject}
               onReopenProject={handleReopenProject}

@@ -10,6 +10,7 @@ import GeneralObservations from './GeneralObservations.jsx';
 import DeliveryDecision from './DeliveryDecision.jsx';
 import TechnicalSheetModal from './TechnicalSheetModal.jsx';
 import TestSessionsPanel from './TestSessionsPanel.jsx';
+import CooperValidationPanel from './CooperValidationPanel.jsx';
 
 function toggleFilterValue(values, value) {
   return values.includes(value) ? values.filter(item => item !== value) : [...values, value];
@@ -55,6 +56,7 @@ export default function Dashboard({
   onClearDeliveryException,
   onRetryDeliveryExceptionBackup,
   isClosed,
+  isBlockedByValidation = false,
   closedAt,
   onCloseProject,
   onReopenProject,
@@ -237,9 +239,11 @@ export default function Dashboard({
           <SummaryPill label="Pending" value={summary.pending} className="border-blue-200 bg-blue-50 text-blue-700" />
         </div>
 
+        <CooperValidationPanel community={selectedCommunity} />
+
         <TestSessionsPanel
           sessions={testSessions}
-          readOnly={isClosed}
+          readOnly={isClosed || isBlockedByValidation}
           onStart={onStartTestSession}
           onStop={onStopTestSession}
           onAdd={onAddTestSession}
@@ -328,7 +332,8 @@ export default function Dashboard({
               <button
                 type="button"
                 onClick={onCloseProject}
-                disabled={summary.total === 0}
+                disabled={summary.total === 0 || isBlockedByValidation}
+                title={isBlockedByValidation ? 'La configuración en Cooper tiene errores (Fase 0).' : undefined}
                 className="inline-flex items-center gap-2 rounded-lg bg-slate-800 px-3 py-2 text-xs font-black text-white shadow-sm transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Lock className="h-4 w-4" />
@@ -389,7 +394,7 @@ export default function Dashboard({
               deviceNotes={deviceNotes}
               onSetDeviceNote={onSetDeviceNote}
               onClearDeviceNote={onClearDeviceNote}
-              readOnly={isClosed}
+              readOnly={isClosed || isBlockedByValidation}
             />
           ))
         )}

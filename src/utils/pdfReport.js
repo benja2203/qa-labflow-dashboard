@@ -12,6 +12,7 @@ import {
 } from './report.js';
 import { describeSession, formatDuration, getTestingSummary } from './testSessions.js';
 import { getFailureTableRows } from './testClassification.js';
+import { getCooperValidation, getValidationErrors, getValidationReportText } from './cooperValidation.js';
 
 const PAGE = {
   width: 210,
@@ -778,6 +779,18 @@ export function downloadStructuredPdfReport({
     );
     writer.addGap(4);
   }
+
+  writer.addSectionTitle('Fase 0 · Configuración en Cooper');
+  {
+    const validation = getCooperValidation(selectedCommunity);
+    const errors = getValidationErrors(validation);
+    writer.addParagraph(getValidationReportText(selectedCommunity), {
+      color: !validation ? COLORS.slate500 : errors.length > 0 ? COLORS.red600 : COLORS.green600,
+      fontStyle: validation ? 'bold' : 'normal',
+    });
+    errors.forEach(finding => writer.addParagraph(`- [${finding.regla}] ${finding.mensaje}`, { color: COLORS.red600 }));
+  }
+  writer.addGap(2);
 
   writer.addSectionTitle('Tiempo de pruebas');
   if (!testingSummary) {
