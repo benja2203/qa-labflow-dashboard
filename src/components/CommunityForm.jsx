@@ -74,6 +74,7 @@ function normalizePeripheralConfig(peripheral) {
       signalLightEnabled: existing?.signalLightEnabled ?? false,
       signalLightRelay: existing?.signalLightRelay || '',
       signalLightSeconds: existing?.signalLightSeconds || '',
+      integratedQr: existing?.integratedQr || '',
     };
   });
 

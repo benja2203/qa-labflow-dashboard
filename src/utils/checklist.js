@@ -213,9 +213,8 @@ function buildDynamicTests(selectedCommunity, peripheralType, baseTests, instanc
   if (peripheralType === 'qr' || peripheralType === 'facial') {
     if (enabledModules.includes('qrcarnet')) {
       dynamicTests.push(
-        '[Carnet] Carnet reconocido correctamente por este lector.',
-        '[Carnet] QR de usuario no registrado o eliminado → acceso denegado en este lector.',
-        '[Carnet] QR carnet de usuario registrado → acceso concedido en este lector.',
+        '[Carnet] Lectura de QR de cédula de usuario registrado (o visita activa) → reconocido sin luz roja y acceso concedido en este lector.',
+        '[Carnet] QR de cédula de usuario no registrado o eliminado → acceso denegado en este lector.',
         '[Carnet] Registro del evento de acceso por carnet visible en el sistema.'
       );
     }
@@ -223,7 +222,7 @@ function buildDynamicTests(selectedCommunity, peripheralType, baseTests, instanc
     if (enabledModules.includes('invitaciones')) {
       dynamicTests.push(
         '[Invitaciones] Invitación válida presentada en este lector → acceso concedido.',
-        '[Invitaciones] Invitación fuera de fecha/hora presentada en este lector → acceso denegado.',
+        '[Invitaciones] QR de invitación vencida/expirada o fuera de fecha/hora presentado en este lector → acceso denegado.',
         '[Invitaciones] Registro del evento de acceso por invitación visible en el sistema.'
       );
     }

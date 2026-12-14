@@ -4,11 +4,14 @@
 // topología y, dentro de la comunidad, `cooperValidation` con el resultado
 // de la revisión de Cooper vs planilla. Este archivo concentra todo lo que
 // LabFlow hace con eso:
-//   - bloquear las pruebas mientras haya errores de configuración;
+//   - bloquear las pruebas mientras haya errores pendientes (permitiendo
+//     marcarlos como solucionados en LabFlow cuando no requieren re-ejecutar
+//     el validador, por ejemplo un controlador que estaba apagado/offline);
 //   - reimportar el mismo recinto actualizando la comunidad existente, sin
 //     perder resultados ni lo que se completó a mano;
 //   - convertir los errores en Observaciones Generales de Proceso/Documentación
-//     y marcarlas Resueltas cuando una validación posterior ya no los trae.
+//     y marcarlas Resueltas cuando se corrigen en Cooper o se marcan
+//     solucionados en LabFlow.
 
 import { PROCESS_SCOPE } from '../constants/observationScopes.js';
 
@@ -21,6 +24,10 @@ export function getCooperValidation(community) {
   return validation && typeof validation === 'object' ? validation : null;
 }
 
+export function getFindingKey(finding) {
+  return `${finding?.regla || ''}|${finding?.mensaje || ''}`;
+}
+
 export function getValidationErrors(validation) {
   return (validation?.hallazgos || []).filter(finding => finding.severidad === 'ERROR');
 }
@@ -29,11 +36,79 @@ export function getValidationWarnings(validation) {
   return (validation?.hallazgos || []).filter(finding => finding.severidad !== 'ERROR');
 }
 
-// Con errores de configuración la instalación no está lista para probar: el
-// checklist queda bloqueado hasta reimportar una validación sin errores.
+export function getFindingResolution(validation, finding) {
+  const resolvedMap = validation?.resolvedFindings;
+  if (!resolvedMap || typeof resolvedMap !== 'object') return null;
+  return resolvedMap[getFindingKey(finding)] || null;
+}
+
+export function isFindingResolvedManually(validation, finding) {
+  return Boolean(getFindingResolution(validation, finding));
+}
+
+export function getUnresolvedValidationErrors(validation) {
+  return getValidationErrors(validation).filter(finding => !isFindingResolvedManually(validation, finding));
+}
+
+export function getManuallyResolvedValidationErrors(validation) {
+  return getValidationErrors(validation).filter(finding => isFindingResolvedManually(validation, finding));
+}
+
+// Con errores pendientes la instalación no está lista para probar: el
+// checklist queda bloqueado hasta reimportar una validación sin errores o
+// marcar los hallazgos puntuales como solucionados en LabFlow.
 export function isBlockedByCooperValidation(community) {
   const validation = getCooperValidation(community);
-  return Boolean(validation && Number(validation.errores) > 0);
+  if (!validation) return false;
+
+  const allErrors = getValidationErrors(validation);
+  if (allErrors.length > 0) {
+    return getUnresolvedValidationErrors(validation).length > 0;
+  }
+
+  return Number(validation.errores) > 0;
+}
+
+export function resolveCooperFindings(community, findings, note = '', now = new Date().toISOString()) {
+  const validation = getCooperValidation(community);
+  if (!validation || !Array.isArray(findings) || findings.length === 0) return community;
+
+  const trimmedNote = String(note || '').trim();
+  const nextResolved = { ...(validation.resolvedFindings || {}) };
+
+  findings.forEach(finding => {
+    nextResolved[getFindingKey(finding)] = {
+      resolvedAt: now,
+      note: trimmedNote,
+    };
+  });
+
+  return {
+    ...community,
+    cooperValidation: {
+      ...validation,
+      resolvedFindings: nextResolved,
+    },
+  };
+}
+
+export function unresolveCooperFinding(community, finding) {
+  const validation = getCooperValidation(community);
+  if (!validation?.resolvedFindings) return community;
+
+  const key = getFindingKey(finding);
+  if (!(key in validation.resolvedFindings)) return community;
+
+  const nextResolved = { ...validation.resolvedFindings };
+  delete nextResolved[key];
+
+  return {
+    ...community,
+    cooperValidation: {
+      ...validation,
+      resolvedFindings: nextResolved,
+    },
+  };
 }
 
 export function getRecintoId(community) {
@@ -154,13 +229,17 @@ export function summarizeValidation(validation) {
     errores: Number(validation.errores) || 0,
     advertencias: Number(validation.advertencias) || 0,
     conPlanilla: Boolean(validation.conPlanilla),
+    resueltosEnLabFlow: getManuallyResolvedValidationErrors(validation).length,
   };
 }
 
 // --- Hallazgos como Observaciones Generales -----------------------------
 
-function findingKey(finding) {
-  return `${finding.regla}|${finding.mensaje}`;
+function buildObservationBaseDescription(finding) {
+  return [
+    finding.donde && `Dónde: ${finding.donde}`,
+    finding.sugerencia && `Qué hacer: ${finding.sugerencia}`,
+  ].filter(Boolean).join('\n');
 }
 
 // Cada ERROR del validador pasa a ser una Observación General de
@@ -172,39 +251,104 @@ export function syncCooperObservations(observations = [], validation, now = new 
   if (!validation) return observations;
 
   const errors = getValidationErrors(validation);
-  const currentKeys = new Set(errors.map(findingKey));
+  const currentKeys = new Set(errors.map(getFindingKey));
   const existingKeys = new Set();
 
   const updated = observations.map(observation => {
     if (observation.source !== COOPER_OBSERVATION_SOURCE) return observation;
     existingKeys.add(observation.findingKey);
-    if (currentKeys.has(observation.findingKey) || observation.status === 'resolved') return observation;
-    return {
-      ...observation,
-      status: 'resolved',
-      resolvedNote: `Ya no aparece en la validación del ${formatValidationDate(validation.generadoEl)}`,
-      updatedAt: now,
-    };
+
+    if (!currentKeys.has(observation.findingKey)) {
+      if (observation.status === 'resolved') return observation;
+      return {
+        ...observation,
+        status: 'resolved',
+        resolvedNote: `Ya no aparece en la validación del ${formatValidationDate(validation.generadoEl)}`,
+        updatedAt: now,
+      };
+    }
+
+    // Si en una validación nueva el error sigue apareciendo en Cooper, vuelve a pendiente.
+    if (observation.resolvedManuallyInFase0 && observation.status === 'resolved') {
+      return {
+        ...observation,
+        status: 'pending',
+        description: observation.baseDescription || observation.description,
+        resolvedManuallyInFase0: false,
+        resolvedNote: undefined,
+        updatedAt: now,
+      };
+    }
+
+    return observation;
   });
 
   const added = errors
-    .filter(finding => !existingKeys.has(findingKey(finding)))
-    .map((finding, index) => ({
-      id: `obs-cooper-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
-      title: `[${finding.regla}] Configuración Cooper: ${finding.mensaje}`,
-      description: [
-        finding.donde && `Dónde: ${finding.donde}`,
-        finding.sugerencia && `Qué hacer: ${finding.sugerencia}`,
-      ].filter(Boolean).join('\n'),
-      scope: [PROCESS_SCOPE.id],
-      status: 'pending',
-      source: COOPER_OBSERVATION_SOURCE,
-      findingKey: findingKey(finding),
-      createdAt: now,
-      updatedAt: now,
-    }));
+    .filter(finding => !existingKeys.has(getFindingKey(finding)))
+    .map((finding, index) => {
+      const baseDescription = buildObservationBaseDescription(finding);
+      return {
+        id: `obs-cooper-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
+        title: `[${finding.regla}] Configuración Cooper: ${finding.mensaje}`,
+        description: baseDescription,
+        baseDescription,
+        scope: [PROCESS_SCOPE.id],
+        status: 'pending',
+        source: COOPER_OBSERVATION_SOURCE,
+        findingKey: getFindingKey(finding),
+        createdAt: now,
+        updatedAt: now,
+      };
+    });
 
   return [...updated, ...added];
+}
+
+// Sincroniza el estado de las Observaciones Generales creadas por Cooper
+// cuando el técnico marca o desmarca un hallazgo como solucionado en Fase 0.
+export function syncManualResolutionToObservations(
+  observations = [],
+  findings = [],
+  { resolved, note = '', now = new Date().toISOString() }
+) {
+  const targetKeys = new Set(findings.map(getFindingKey));
+  if (targetKeys.size === 0) return observations;
+
+  const trimmedNote = String(note || '').trim();
+  const resolutionLine = trimmedNote
+    ? `Solucionado en LabFlow: ${trimmedNote}`
+    : 'Solucionado/verificado en LabFlow sin reimportar.';
+
+  return observations.map(observation => {
+    if (observation.source !== COOPER_OBSERVATION_SOURCE || !targetKeys.has(observation.findingKey)) {
+      return observation;
+    }
+
+    const baseDescription = observation.baseDescription
+      || String(observation.description || '').replace(/\n\nSolucionado(?:\s|\/verificado) en LabFlow:.*$/s, '');
+
+    if (resolved) {
+      return {
+        ...observation,
+        baseDescription,
+        description: baseDescription ? `${baseDescription}\n\n${resolutionLine}` : resolutionLine,
+        status: 'resolved',
+        resolvedManuallyInFase0: true,
+        resolvedNote: resolutionLine,
+        updatedAt: now,
+      };
+    }
+
+    return {
+      ...observation,
+      baseDescription,
+      description: baseDescription,
+      status: 'pending',
+      resolvedManuallyInFase0: false,
+      resolvedNote: undefined,
+      updatedAt: now,
+    };
+  });
 }
 
 export function formatValidationDate(value) {
@@ -222,12 +366,25 @@ export function getValidationReportText(community) {
   if (!validation) {
     return 'No se registró una validación de la configuración en Cooper (cooper-validador) para esta comunidad.';
   }
-  const errors = Number(validation.errores) || 0;
+  const allErrors = getValidationErrors(validation);
+  const pendingErrors = allErrors.length > 0
+    ? getUnresolvedValidationErrors(validation).length
+    : (Number(validation.errores) || 0);
+  const resolvedCount = getManuallyResolvedValidationErrors(validation).length;
   const warnings = Number(validation.advertencias) || 0;
   const source = validation.conPlanilla ? 'Cooper contra la planilla de configuración' : 'Cooper (sin planilla)';
-  const result = errors > 0
-    ? `${errors} error(es) de configuración pendientes: la instalación no estaba lista para probar`
-    : `sin errores de configuración${warnings ? ` (${warnings} advertencia(s) revisadas)` : ''}`;
+
+  let result;
+  if (pendingErrors > 0) {
+    const resolvedPart = resolvedCount > 0 ? ` (${resolvedCount} marcado(s) como solucionado(s) en LabFlow)` : '';
+    result = `${pendingErrors} error(es) de configuración pendientes: la instalación no estaba lista para probar${resolvedPart}`;
+  } else if (resolvedCount > 0) {
+    const warningsPart = warnings ? `, ${warnings} advertencia(s) revisadas` : '';
+    result = `sin errores pendientes (${resolvedCount} hallazgo(s) verificado(s)/solucionado(s) en LabFlow${warningsPart})`;
+  } else {
+    result = `sin errores de configuración${warnings ? ` (${warnings} advertencia(s) revisadas)` : ''}`;
+  }
+
   const previous = community.cooperValidationHistory || [];
   const withErrors = previous.filter(entry => entry.errores > 0).length;
   const history = previous.length > 0

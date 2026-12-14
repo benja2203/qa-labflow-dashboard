@@ -25,11 +25,15 @@ import BulkExportModal from './components/BulkExportModal.jsx';
 import { sendExceptionBackup } from './utils/externalBackup.js';
 import { createTestSession } from './utils/testSessions.js';
 import {
+  COOPER_VALIDATION_FORMAT,
   findCommunityForRecinto,
   getCooperValidation,
   isBlockedByCooperValidation,
   mergeReimportedCommunity,
+  resolveCooperFindings,
   syncCooperObservations,
+  syncManualResolutionToObservations,
+  unresolveCooperFinding,
 } from './utils/cooperValidation.js';
 
 
@@ -69,9 +73,80 @@ function normalizePeripheralConfig(peripheral) {
         signalLightEnabled: existing?.signalLightEnabled ?? false,
         signalLightRelay: existing?.signalLightRelay || '',
         signalLightSeconds: existing?.signalLightSeconds || '',
+        integratedQr: existing?.integratedQr || '',
       };
     }),
   };
+}
+
+function extractExplicitFacialQrCode(qrInstance) {
+  const fromLabel = /\bqr\s+fr-?0*(\d+)\b/i.exec(qrInstance?.label || '');
+  if (fromLabel) return `FR${fromLabel[1].padStart(2, '0')}`;
+
+  const fromId = /^qr-qr-fr-?0*(\d+)(?:-|$)/i.exec(qrInstance?.id || '');
+  if (fromId) return `FR${fromId[1].padStart(2, '0')}`;
+
+  return null;
+}
+
+// Cuando Cooper / cooper-validador trae un lector QR explícitamente de un Face
+// Panel (código FR01, FR02...) en la misma puerta que una Cámara Facial, ambos
+// registros representan el mismo equipo físico y se unifican en la tarjeta de
+// Cámara Facial. Un QR normal (ej. QR 5) o sin Face Panel en su puerta queda separado.
+function mergeIntegratedFacialQrs(peripherals) {
+  const qrEntry = peripherals.find(p => p.type === 'qr');
+  const facialEntry = peripherals.find(p => p.type === 'facial');
+  if (!qrEntry || !facialEntry) return peripherals;
+
+  const facialInstances = facialEntry.instances.map(inst => ({ ...inst }));
+  const remainingQrInstances = [];
+  let didMerge = false;
+
+  qrEntry.instances.forEach(qrInst => {
+    const frCode = extractExplicitFacialQrCode(qrInst);
+    const doorId = qrInst.doorId;
+    const candidates = frCode && doorId
+      ? facialInstances.filter(f => f.doorId === doorId && !f.integratedQr)
+      : [];
+
+    const matchedFacial =
+      candidates.find(f => f.direction === qrInst.direction)
+      || candidates.find(f => !f.direction || !qrInst.direction)
+      || candidates[0]
+      || null;
+
+    if (matchedFacial && frCode) {
+      didMerge = true;
+      matchedFacial.integratedQr = frCode;
+      const qrTag = `QR ${frCode}`;
+      if (!new RegExp(`\\bQR\\s+${frCode}\\b`, 'i').test(matchedFacial.label || '')) {
+        const soloMatch = /\((solo en [^)]+)\)/i.exec(qrInst.label || '');
+        const facialHasSameSolo = soloMatch && (matchedFacial.label || '').toLowerCase().includes(soloMatch[0].toLowerCase());
+        const suffix = soloMatch && !facialHasSameSolo ? `${qrTag} ${soloMatch[0]}` : qrTag;
+        matchedFacial.label = matchedFacial.label ? `${matchedFacial.label} · ${suffix}` : suffix;
+      }
+      if (!matchedFacial.direction && qrInst.direction) matchedFacial.direction = qrInst.direction;
+      if ((!matchedFacial.relays || matchedFacial.relays.length === 0) && qrInst.relays?.length > 0) {
+        matchedFacial.relays = qrInst.relays;
+        matchedFacial.relayNote = qrInst.relayNote || '';
+      }
+    } else {
+      remainingQrInstances.push(qrInst);
+    }
+  });
+
+  if (!didMerge) return peripherals;
+
+  return peripherals.flatMap(peripheral => {
+    if (peripheral.type === 'facial') {
+      return [{ ...peripheral, qty: facialInstances.length, instances: facialInstances }];
+    }
+    if (peripheral.type === 'qr') {
+      if (remainingQrInstances.length === 0) return [];
+      return [{ ...peripheral, qty: remainingQrInstances.length, instances: remainingQrInstances }];
+    }
+    return [peripheral];
+  });
 }
 
 function normalizeDoor(door) {
@@ -127,13 +202,15 @@ function normalizeCommunity(community) {
       type: node.type === LEGACY_CONTROLLER_TYPE ? 'controller' : node.type,
       label: String(node.label || '').replace(LEGACY_CONTROLLER_LABEL, 'Controlador'),
       doors: Array.isArray(node.doors) ? node.doors.map(normalizeDoor) : [],
-      peripherals: (node.peripherals || [])
-        .map(p => (p.type === LEGACY_GUARD_TYPE ? { ...p, type: 'guardDesk' } : p))
-        .filter(p => {
-          const entry = DEVICE_CATALOG[p.type];
-          return entry && entry.role === 'peripheral';
-        })
-        .map(normalizePeripheralConfig),
+      peripherals: mergeIntegratedFacialQrs(
+        (node.peripherals || [])
+          .map(p => (p.type === LEGACY_GUARD_TYPE ? { ...p, type: 'guardDesk' } : p))
+          .filter(p => {
+            const entry = DEVICE_CATALOG[p.type];
+            return entry && entry.role === 'peripheral';
+          })
+          .map(normalizePeripheralConfig)
+      ),
     })),
   };
 }
@@ -250,7 +327,18 @@ function parseImportedPayload(rawText) {
     ? parsed.testSessions.filter(session => session && typeof session.startedAt === 'string')
     : [];
 
-  return { community, taskResults, generalObservations, deliveryException, closedProject, deviceNotes, testSessions };
+  const isCooperValidatorPayload = parsed.formato === COOPER_VALIDATION_FORMAT;
+
+  return {
+    community,
+    taskResults,
+    generalObservations,
+    deliveryException,
+    closedProject,
+    deviceNotes,
+    testSessions,
+    isCooperValidatorPayload,
+  };
 }
 
 // El snapshot de un proyecto cerrado guarda los taskId con el prefijo
@@ -788,27 +876,73 @@ export default function App() {
 
   const handleSaveCommunity = communityPayload => {
     const communityId = communityPayload.id || Date.now();
-    const normalizedCommunity = normalizeCommunity({
-      ...communityPayload,
-      id: communityId,
-    });
 
     setCommunities(prev => {
       const exists = prev.some(community => community.id === communityId);
 
       if (exists) {
+        // Preserva metadatos que CommunityForm no edita (ej. cooperValidation y
+        // cooperValidationHistory) para no perder la Fase 0 ni levantar un
+        // bloqueo al completar técnico/reglas/módulos a mano.
         return prev.map(community => (
-          community.id === communityId ? normalizedCommunity : community
+          community.id === communityId
+            ? normalizeCommunity({
+                ...community,
+                ...communityPayload,
+                id: communityId,
+              })
+            : community
         ));
       }
 
-      return [...prev, normalizedCommunity];
+      return [
+        ...prev,
+        normalizeCommunity({
+          ...communityPayload,
+          id: communityId,
+        }),
+      ];
     });
 
     setSelectedCommunityId(communityId);
     setEditingCommunityId(null);
     setView('dashboard');
     setShowReport(false);
+  };
+
+  const handleResolveCooperFindings = (findings, note) => {
+    if (!selectedCommunity || isCommunityClosed) return;
+    const communityId = selectedCommunity.id;
+    const now = new Date().toISOString();
+
+    setCommunities(prev => prev.map(community => (
+      community.id === communityId ? resolveCooperFindings(community, findings, note, now) : community
+    )));
+    setGeneralObservations(prev => ({
+      ...prev,
+      [communityId]: syncManualResolutionToObservations(prev[communityId] || [], findings, {
+        resolved: true,
+        note,
+        now,
+      }),
+    }));
+  };
+
+  const handleUnresolveCooperFinding = finding => {
+    if (!selectedCommunity || isCommunityClosed) return;
+    const communityId = selectedCommunity.id;
+    const now = new Date().toISOString();
+
+    setCommunities(prev => prev.map(community => (
+      community.id === communityId ? unresolveCooperFinding(community, finding) : community
+    )));
+    setGeneralObservations(prev => ({
+      ...prev,
+      [communityId]: syncManualResolutionToObservations(prev[communityId] || [], [finding], {
+        resolved: false,
+        now,
+      }),
+    }));
   };
 
   const handleDeleteCommunity = communityId => {
@@ -1047,6 +1181,7 @@ export default function App() {
         closedProject: parsedClosedProject,
         deviceNotes: parsedDeviceNotes,
         testSessions: parsedTestSessions,
+        isCooperValidatorPayload,
       } = parseImportedPayload(reader.result);
       const importedResults = importStripResults ? {} : parsedResults;
       const importedObservations = importStripResults ? [] : parsedObservations;
@@ -1056,10 +1191,12 @@ export default function App() {
       const importedTestSessions = importStripResults ? [] : parsedTestSessions;
       const importedValidation = getCooperValidation(community);
 
-      // Archivo del validador de un recinto que ya está en LabFlow: se
-      // actualiza esa comunidad (topología + validación) en vez de duplicarla,
-      // conservando resultados de pruebas y lo completado a mano.
-      const existingForRecinto = importedValidation
+      // Archivo directo de cooper-validador (`formato: cooper-validador/labflow-v1`)
+      // de un recinto que ya está en LabFlow: se actualiza esa comunidad
+      // (topología + validación) en vez de duplicarla, conservando resultados
+      // de pruebas y lo completado a mano. Los respaldos propios exportados por
+      // LabFlow no entran aquí para no descartar sus taskResults/sesiones/notas.
+      const existingForRecinto = isCooperValidatorPayload && importedValidation
         ? findCommunityForRecinto(communities, importedValidation.recinto?.id)
         : null;
       if (existingForRecinto && !closedProjects[existingForRecinto.id]?.closed) {
@@ -1124,7 +1261,7 @@ export default function App() {
       setDeviceNotes(prev => ({ ...prev, ...remappedDeviceNotes }));
       setGeneralObservations(prev => ({
         ...prev,
-        [finalId]: importedValidation
+        [finalId]: isCooperValidatorPayload && importedValidation
           ? syncCooperObservations(importedObservations, importedValidation)
           : importedObservations,
       }));
@@ -1246,6 +1383,8 @@ export default function App() {
               onRetryDeliveryExceptionBackup={handleRetryDeliveryExceptionBackup}
               isClosed={isCommunityClosed}
               isBlockedByValidation={!isCommunityClosed && isBlockedByCooperValidation(selectedCommunity)}
+              onResolveCooperFindings={handleResolveCooperFindings}
+              onUnresolveCooperFinding={handleUnresolveCooperFinding}
               closedAt={currentClosedProject?.closedAt || null}
               onCloseProject={handleCloseProject}
               onReopenProject={handleReopenProject}

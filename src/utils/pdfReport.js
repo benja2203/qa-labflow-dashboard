@@ -12,7 +12,13 @@ import {
 } from './report.js';
 import { describeSession, formatDuration, getTestingSummary } from './testSessions.js';
 import { getFailureTableRows } from './testClassification.js';
-import { getCooperValidation, getValidationErrors, getValidationReportText } from './cooperValidation.js';
+import {
+  getCooperValidation,
+  getFindingResolution,
+  getManuallyResolvedValidationErrors,
+  getUnresolvedValidationErrors,
+  getValidationReportText,
+} from './cooperValidation.js';
 
 const PAGE = {
   width: 210,
@@ -783,12 +789,20 @@ export function downloadStructuredPdfReport({
   writer.addSectionTitle('Fase 0 · Configuración en Cooper');
   {
     const validation = getCooperValidation(selectedCommunity);
-    const errors = getValidationErrors(validation);
+    const errors = getUnresolvedValidationErrors(validation);
+    const resolvedErrors = getManuallyResolvedValidationErrors(validation);
     writer.addParagraph(getValidationReportText(selectedCommunity), {
       color: !validation ? COLORS.slate500 : errors.length > 0 ? COLORS.red600 : COLORS.green600,
       fontStyle: validation ? 'bold' : 'normal',
     });
     errors.forEach(finding => writer.addParagraph(`- [${finding.regla}] ${finding.mensaje}`, { color: COLORS.red600 }));
+    resolvedErrors.forEach(finding => {
+      const resolution = getFindingResolution(validation, finding);
+      const noteSuffix = resolution?.note ? ` (${resolution.note})` : '';
+      writer.addParagraph(`- [${finding.regla}] ${finding.mensaje} — Solucionado en LabFlow${noteSuffix}`, {
+        color: COLORS.slate700,
+      });
+    });
   }
   writer.addGap(2);
 

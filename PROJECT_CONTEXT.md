@@ -282,7 +282,7 @@ Equivalencias útiles entre ambos modelos:
 | `QR` (número en `local_ip`) | `qr` |
 | `ANTENA` (ZK, sticker tag) | `stickertag` |
 | `CAMARA` (LPR, con IP) | `lpr` |
-| `ROSTRO` (panel facial, con IP) | `facial` |
+| `ROSTRO` (panel facial, con IP) + su `QR FRxx` en la misma puerta | `facial` (una sola tarjeta con sus 13 pruebas atómicas Face + QR integrado; un `QR` numérico independiente queda separado como `qr`) |
 | `PDA` (Smartki Guard / Desk; Cooper no los distingue) | `guardDesk` / `guardPda` |
 | `APP` (Smartki, control remoto) | módulo `remoto` |
 | Canal relé 480/481/482/483/472/473/474 | `R1`…`R7` (R8 sin confirmar en Cooper) |
@@ -315,12 +315,17 @@ validador necesita credenciales de Cooper y su API; LabFlow es sin backend).
   panel en `src/components/CooperValidationPanel.jsx`:
   - **Fase 0 en el Dashboard**: fecha, Cooper vs planilla, errores y
     advertencias. Sin validación muestra cómo obtenerla.
-  - **Bloqueo** (decisión del usuario): con `errores > 0` el checklist, las
-    sesiones de prueba y "Cerrar proyecto" quedan bloqueados
-    (`isBlockedByValidation` → `readOnly`). El estado técnico
-    (APTO/NO APTO…) **no** se toca: sigue siendo derivado puro de las pruebas.
-  - **Reimportar el mismo recinto** (mismo `cooperValidation.recinto.id`, no
-    cerrado) pregunta si actualizar la comunidad existente
+  - **Bloqueo y resolución en LabFlow**: con errores pendientes el checklist,
+    las sesiones de prueba y "Cerrar proyecto" quedan bloqueados
+    (`isBlockedByValidation` → `readOnly`). Si un error no requiere volver a
+    correr el validador (ej. controlador offline que solo estaba apagado), se
+    puede marcar como solucionado en el panel de Fase 0 (`resolvedFindings`,
+    con motivo opcional y sincronizado con su Observación General) para
+    desbloquear sin reimportar. El estado técnico (APTO/NO APTO…) **no** se
+    toca: sigue siendo derivado puro de las pruebas.
+  - **Reimportar el mismo recinto** (solo cuando el JSON trae
+    `formato: cooper-validador/labflow-v1`, mismo `cooperValidation.recinto.id`,
+    no cerrado) pregunta si actualizar la comunidad existente
     (`mergeReimportedCommunity`): topología nueva del validador + se conserva
     lo hecho a mano (técnico, instalador, módulos, tipo de puerta,
     Anti-Passback, Cancelar Invitación, Desk/PDA, cámara IP, lector de carnet,

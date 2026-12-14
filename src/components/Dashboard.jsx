@@ -57,6 +57,8 @@ export default function Dashboard({
   onRetryDeliveryExceptionBackup,
   isClosed,
   isBlockedByValidation = false,
+  onResolveCooperFindings,
+  onUnresolveCooperFinding,
   closedAt,
   onCloseProject,
   onReopenProject,
@@ -239,7 +241,12 @@ export default function Dashboard({
           <SummaryPill label="Pending" value={summary.pending} className="border-blue-200 bg-blue-50 text-blue-700" />
         </div>
 
-        <CooperValidationPanel community={selectedCommunity} />
+        <CooperValidationPanel
+          community={selectedCommunity}
+          readOnly={isClosed}
+          onResolveFindings={onResolveCooperFindings}
+          onUnresolveFinding={onUnresolveCooperFinding}
+        />
 
         <TestSessionsPanel
           sessions={testSessions}

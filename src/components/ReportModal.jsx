@@ -34,7 +34,13 @@ import {
 } from '../utils/report.js';
 import { describeSession, formatDuration, getTestingSummary } from '../utils/testSessions.js';
 import { getFailureTableRows } from '../utils/testClassification.js';
-import { getCooperValidation, getValidationErrors, getValidationReportText } from '../utils/cooperValidation.js';
+import {
+  getCooperValidation,
+  getFindingResolution,
+  getManuallyResolvedValidationErrors,
+  getUnresolvedValidationErrors,
+  getValidationReportText,
+} from '../utils/cooperValidation.js';
 
 const FAILURE_TABLE_HEADERS = ['Fase', 'Módulo / método', 'Equipo', 'Prueba', 'Tipo de prueba', 'Estado', 'Impacto', 'También afecta'];
 
@@ -174,7 +180,8 @@ export default function ReportModal({
 
   const isCompactReport = reportMode === 'compact';
   const cooperValidation = getCooperValidation(selectedCommunity);
-  const cooperErrors = getValidationErrors(cooperValidation);
+  const cooperErrors = getUnresolvedValidationErrors(cooperValidation);
+  const cooperResolvedErrors = getManuallyResolvedValidationErrors(cooperValidation);
 
   const handleDownloadPdf = async () => {
     if (isDownloadingPdf) return;
@@ -303,6 +310,19 @@ export default function ReportModal({
                       {cooperErrors.map((finding, index) => (
                         <li key={index}>[{finding.regla}] {finding.mensaje}</li>
                       ))}
+                    </ul>
+                  )}
+                  {cooperResolvedErrors.length > 0 && (
+                    <ul className="mt-2 list-disc pl-5 text-xs font-medium text-slate-700">
+                      {cooperResolvedErrors.map((finding, index) => {
+                        const resolution = getFindingResolution(cooperValidation, finding);
+                        const noteSuffix = resolution?.note ? ` (${resolution.note})` : '';
+                        return (
+                          <li key={`resolved-${index}`}>
+                            [{finding.regla}] {finding.mensaje} — <span className="font-bold text-green-700">Solucionado en LabFlow{noteSuffix}</span>
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                 </div>

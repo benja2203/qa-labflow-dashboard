@@ -48,6 +48,18 @@ const CATEGORY_OVERRIDES = [
   ['Periféricos configurados correctamente desde el dashboard', 'configuration'],
   ['Deslizar el carnet en el lector externo', 'reading'],
   ['Carnet no reconocido o dañado', 'operation'],
+  ['Hora del controlador sincronizada', 'configuration'],
+  ['Recuperación eléctrica: tras apagar/reiniciar', 'configuration'],
+  ['Control anti-ráfaga', 'operation'],
+  ['Sincronización y anti-ráfaga', 'accessDenied'],
+  ['Registro completo de visita', 'operation'],
+  ['Registro de visitas creadas y aperturas remotas desde DESK queda visible', 'eventLog'],
+  ['Ingreso real con visita generada en DESK', 'accessGranted'],
+  ['Ingreso autónomo de la visita registrada en PDA', 'accessGranted'],
+  ['Control remoto visible en la app', 'configuration'],
+  ['Restricción de permisos: usuario sin permiso', 'accessDenied'],
+  ['Panel en tiempo real refleja accesos', 'operation'],
+  ['Lectura de QR de cédula de usuario registrado', 'accessGranted'],
 ];
 
 const RULE_TAGS = {
@@ -119,10 +131,12 @@ export function classifyTest(description, deviceType) {
 
   if (tag && MODULE_TAGS[tag]) return { categoryKey, module: MODULE_TAGS[tag] };
 
-  // La Cámara Facial trae un lector QR integrado: sus pruebas de QR son del
-  // método QR, no del reconocimiento facial.
-  if (deviceType === 'facial' && /\bQR\b/.test(text)) {
-    return { categoryKey, module: 'Acceso QR (integrado en Facial)' };
+  // La Cámara Facial trae un lector QR integrado: sus pruebas exclusivas de QR
+  // son del método QR integrado; las compartidas (Facial y QR) quedan en Acceso facial.
+  if (deviceType === 'facial') {
+    if (/^QR integrado:/i.test(text) || (!(/facial/i.test(text)) && /\bQR\b/.test(text))) {
+      return { categoryKey, module: 'Acceso QR (integrado en Facial)' };
+    }
   }
 
   return { categoryKey, module: DEVICE_METHODS[deviceType] || DEVICE_CATALOG[deviceType]?.name || '' };
